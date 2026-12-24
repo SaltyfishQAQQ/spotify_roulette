@@ -1,0 +1,10 @@
+# Only what the image needs is let in, so secrets like .env can't slip through.
+*
+!package.json
+!package-lock.json
+!vite.config.ts
+!client
+!server
+!shared
+**/.env*
+**/.DS_Store
