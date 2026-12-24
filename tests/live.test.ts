@@ -9,7 +9,7 @@ import { type Song, songKey } from "../server/songs.ts";
 import type { ClientEvents, PlayerView, ServerEvents } from "../shared/types.ts";
 
 type Client = Socket<ServerEvents, ClientEvents> & { last?: PlayerView; closedFor?: string };
-const LINK = "https://open.spotify.com/playlist/0123456789abcdefABCDEF?si=1";
+const LINK = "https://open.spotify.com/playlist/5abcdefghijABCDEFGHIJ9?si=1";
 const BROKEN = `https://open.spotify.com/playlist/${"0".repeat(22)}`;
 
 let http: HttpServer;

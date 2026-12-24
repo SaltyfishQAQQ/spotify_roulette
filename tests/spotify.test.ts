@@ -6,7 +6,7 @@ process.env.SPOTIFY_CLIENT_ID = "test-id";
 process.env.SPOTIFY_CLIENT_SECRET = "test-secret";
 const { loadPlaylist, parsePlaylistLink, toSong } = await import("../server/spotify.ts");
 
-const ID = "0123456789abcdefABCDEF";
+const ID = "5abcdefghijABCDEFGHIJ9";
 afterEach(() => mock.restoreAll());
 
 for (const link of [
@@ -105,7 +105,7 @@ test("loadPlaylist explains private playlists and survives an expired token", as
 });
 
 test("accepts a playlist link without https://, but not a lookalike host", () => {
-  const id = "0123456789abcdefABCDEF";
+  const id = "5abcdefghijABCDEFGHIJ9";
   assert.equal(parsePlaylistLink(`open.spotify.com/playlist/${id}?si=1`), id);
   assert.equal(parsePlaylistLink(`evil-open.spotify.com/playlist/${id}`), null);
   assert.equal(parsePlaylistLink(`https://evil.com/open.spotify.com/playlist/${id}`), null);
