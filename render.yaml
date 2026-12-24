@@ -1,0 +1,25 @@
+# Render reads this file to create the service: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: playlist-roulette
+    runtime: node
+    # Free sleeps after 15 quiet minutes. 0.5c-512mb is the smallest plan that doesn't.
+    plan: free
+    # Rooms live in memory, so there must only ever be one instance.
+    numInstances: 1
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    # A deploy ends every running game, so it only happens when asked for.
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      # Render's traffic comes in through Cloudflare, which sets this header itself.
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      # Render asks for these two once, when the service is created.
+      - key: SPOTIFY_CLIENT_ID
+        sync: false
+      - key: SPOTIFY_CLIENT_SECRET
+        sync: false

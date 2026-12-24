@@ -71,3 +71,12 @@ The sound is a 30-second preview from Deezer, played by each player's own browse
 - Behind a proxy, set `CLIENT_IP_HEADER`.
 - Serve it over https. The proxy has to pass on the original `Host` header, because connections from other sites are refused.
 - `/healthz` answers `{"ok":true}` for health checks.
+
+### On Render
+
+`render.yaml` holds all the settings, on the free plan.
+
+1. Open [Deploy to Render](https://render.com/deploy?repo=https://github.com/SaltyfishQAQQ/spotify_roulette), or choose New, then Blueprint, in the Render dashboard and connect this repository.
+2. Enter `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` when Render asks for them, and deploy.
+
+The free plan sleeps after 15 minutes without visitors, and the next visit takes about a minute to wake it. New commits don't go live by themselves, because a deploy ends running games: use Manual Deploy on the service's page.
