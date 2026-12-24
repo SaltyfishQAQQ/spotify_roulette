@@ -1,14 +1,21 @@
+import * as OpenCC from "opencc-js/t2cn";
 import type { SongInfo } from "../shared/types.ts";
 
 export interface Song extends SongInfo {
   id: string;
   isrc: string | null;
+  durationMs?: number | null;
   /** Songs with the same key count as the same song, even from different albums. */
   key: string;
 }
 
+/** Traditional to simplified Chinese, so 晴天 by 周杰倫 and by 周杰伦 compare equal. Only used for comparing. */
+const simplify = OpenCC.Converter({ from: "t", to: "cn" });
+
 const CREDIT = /^(?:feat|ft|featuring|with|prod)\b/;
 const SOUNDTRACK = /^from (?:["“‘'«]|.*\b(?:movie|film|motion picture|soundtrack|series|album)\b)/;
+/** "Theme song of the film …" and the like. */
+const CHINESE_SOUNDTRACK = /(?:主题曲|片头曲|片尾曲|插曲|推广曲|宣传曲)/;
 const SAME_VERSION = /^(?:(?:explicit|clean|single|album) (?:ver\.?|version)|explicit|clean|radio edit)$/;
 const OTHER_VERSION = /\b(?:live|remix|mix|acoustic|demo|instrumental|unplugged|version|ver)\b/;
 
@@ -16,29 +23,56 @@ const OTHER_VERSION = /\b(?:live|remix|mix|acoustic|demo|instrumental|unplugged|
 function isLabel(part: string): boolean {
   const p = part.trim();
   if (/\bremaster(?:ed)?\b/.test(p)) return !OTHER_VERSION.test(p.replace(/\bremaster(?:ed)? ver(?:sion|\.)?/, ""));
-  return CREDIT.test(p) || SOUNDTRACK.test(p) || SAME_VERSION.test(p);
+  return CREDIT.test(p) || SOUNDTRACK.test(p) || CHINESE_SOUNDTRACK.test(p) || SAME_VERSION.test(p);
+}
+
+// Marks (\p{M}) are vowels in scripts like Hindi and Thai.
+const squash = (s: string) => s.replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+const plain = (s: string) => simplify(s.normalize("NFKC").toLowerCase());
+
+const artistKey = (name: string) => squash(plain(name));
+
+function titleKey(title: string): string {
+  return squash(
+    plain(title)
+      .replace(/[([]([^)\]]*)[)\]]/g, (all, part: string) => (isLabel(part) ? " " : all))
+      .split(/\s[-–—]\s/)
+      .filter((part, i) => i === 0 || !isLabel(part))
+      .join(" - ")
+      // "Song feat. Someone" without brackets, up to the next part of the title.
+      .replace(/\s(?:feat|ft)\.\s.*?(?=\s-\s|\s?[([]|$)/, ""),
+  );
 }
 
 /**
- * The same recording often has several Spotify ids (single, album, remaster),
- * so songs are matched on a cleaned-up title and first artist instead.
+ * The same recording often has several ids (single, album, remaster), so songs
+ * are matched on a cleaned-up title and first artist instead.
  * Live versions and remixes stay separate songs.
  */
 export function songKey(id: string, title: string, firstArtist: string): string {
-  const base = title
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[([]([^)\]]*)[)\]]/g, (all, part: string) => (isLabel(part) ? " " : all))
-    .split(/\s[-–—]\s/)
-    .filter((part, i) => i === 0 || !isLabel(part))
-    .join(" - ")
-    // "Song feat. Someone" without brackets, up to the next part of the title.
-    .replace(/\s(?:feat|ft)\.\s.*?(?=\s-\s|\s?[([]|$)/, "");
-  // Marks (\p{M}) are vowels in scripts like Hindi and Thai.
-  const squash = (s: string) => s.replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
-  const t = squash(base);
-  const a = squash(firstArtist.normalize("NFKC").toLowerCase());
+  const t = titleKey(title);
+  const a = artistKey(firstArtist);
   return t && a ? `${t}|${a}` : id;
+}
+
+type Comparable = Pick<Song, "title" | "artists" | "isrc" | "durationMs">;
+const SAME_LENGTH_MS = 3_000;
+const EAST_ASIAN = /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+
+/**
+ * Whether two songs from different services are the same one. Services disagree
+ * on artist names (周杰伦 or Jay Chou) and their order, so when the first artists
+ * differ, the length has to match too.
+ */
+export function isSameSong(a: Comparable, b: Comparable): boolean {
+  if (a.isrc && a.isrc === b.isrc) return true;
+  const title = titleKey(a.title);
+  if (!title || title !== titleKey(b.title)) return false;
+  const as = a.artists.split(", ").map(artistKey);
+  const bs = b.artists.split(", ").map(artistKey);
+  if (as[0] && as[0] === bs[0]) return true;
+  if (!a.durationMs || !b.durationMs || Math.abs(a.durationMs - b.durationMs) > SAME_LENGTH_MS) return false;
+  return as.some((x) => x && bs.includes(x)) || EAST_ASIAN.test(as[0] ?? "") !== EAST_ASIAN.test(bs[0] ?? "");
 }
 
 export function dedupe(songs: Song[]): Song[] {
@@ -48,6 +82,20 @@ export function dedupe(songs: Song[]): Song[] {
 }
 
 export type Library = Map<string, Song[]>;
+
+/** Gives the same song the same key in everyone's playlist, whichever service it came from. */
+export function unify(library: Library): Library {
+  const byTitle = new Map<string, Song[]>();
+  const settle = (song: Song): Song => {
+    const title = titleKey(song.title);
+    const known = byTitle.get(title) ?? [];
+    const same = known.find((k) => k.key === song.key) ?? known.find((k) => isSameSong(k, song));
+    const settled = same ? { ...song, key: same.key } : song;
+    byTitle.set(title, [...known, settled]);
+    return settled;
+  };
+  return new Map([...library].map(([id, songs]) => [id, dedupe(songs.map(settle))]));
+}
 
 export function ownersOf(library: Library, key: string): string[] {
   return [...library].filter(([, songs]) => songs.some((s) => s.key === key)).map(([id]) => id);

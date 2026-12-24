@@ -10,10 +10,11 @@ import {
   type RoomState,
   type RoundResult,
   type Settings,
+  type SongInfo,
   SETTING_LIMITS,
 } from "../shared/types.ts";
 import { scoreAnswer } from "./scoring.ts";
-import { drawSong, type Library, ownersOf, type Song } from "./songs.ts";
+import { drawSong, type Library, ownersOf, type Song, unify } from "./songs.ts";
 
 /** How long everyone waits for the slowest connection before the clip starts. */
 export const LOADING_TIMEOUT_MS = 6_000;
@@ -46,7 +47,7 @@ interface PastRound extends RoundResult {
 }
 
 /** A song with its clip, or why there is none. */
-type Drawn = { song: Song; url: string } | "no songs left" | "no clips";
+type Drawn = { song: Song; url: string; info?: SongInfo } | "no songs left" | "no clips";
 
 export class Room {
   phase: Phase = "lobby";
@@ -72,7 +73,7 @@ export class Room {
 
   constructor(
     readonly code: string,
-    private readonly findClip: (song: Song) => Promise<string | null>,
+    private readonly findClip: (song: Song) => Promise<{ url: string; info?: SongInfo } | null>,
     private readonly onChange: () => void,
     private readonly rng: () => number = Math.random,
   ) {}
@@ -165,6 +166,7 @@ export class Room {
     const waiting = [...this.players.values()].filter((p) => !p.playlist);
     if (waiting.length) throw new GameError(`Still waiting for a playlist from ${waiting.map((p) => p.name).join(", ")}.`);
     this.reset();
+    this.library = unify(new Map([...this.players.values()].map((p) => [p.id, p.playlist?.songs ?? []])));
     this.nextRound();
   }
 
@@ -245,7 +247,7 @@ export class Room {
       remainingMs: this.phaseEnds === null ? null : Math.max(0, this.phaseEnds - Date.now()),
       song:
         this.song && (revealed || (inRound && this.settings.showSong))
-          ? { title: this.song.title, artists: this.song.artists, cover: this.song.cover, url: this.song.url }
+          ? { title: this.song.title, artists: this.song.artists, cover: this.song.cover, url: revealed ? this.song.url : null }
           : null,
       result: revealed && last ? { owners: last.owners, picks: last.picks, points: last.points } : null,
       problem: this.problem,
@@ -265,9 +267,8 @@ export class Room {
 
   // Internals
 
-  private library(): Library {
-    return new Map([...this.players.values()].map((p) => [p.id, p.playlist?.songs ?? []]));
-  }
+  /** Everyone's songs, with songs that are the same on different services matched up. Set when a game starts. */
+  private library: Library = new Map();
 
   private reset() {
     this.game++;
@@ -317,7 +318,7 @@ export class Room {
       this.problem = "Couldn't find a clip for the last few songs. Try again, or end the game here.";
       this.enter("stalled", null);
     } else {
-      this.song = drawn.song;
+      this.song = { ...drawn.song, ...drawn.info };
       this.clipUrl = drawn.url;
       this.enter("loading", LOADING_TIMEOUT_MS, () => this.guess());
       this.guessIfEveryoneReady();
@@ -328,15 +329,15 @@ export class Room {
     const { game } = this;
     const silent: Song[] = [];
     for (let i = 0; i < MAX_SILENT_SONGS; i++) {
-      const song = drawSong(this.library(), this.used, this.appearances, this.rng);
+      const song = drawSong(this.library, this.used, this.appearances, this.rng);
       if (!song) {
         if (silent.length === 0) return "no songs left";
         break;
       }
       this.used.add(song.key);
-      const url = await this.findClip(song).catch(() => null);
+      const found = await this.findClip(song).catch(() => null);
       if (game !== this.game) return "no songs left"; // Nobody is waiting for this any more.
-      if (url) return { song, url };
+      if (found) return { song, ...found };
       silent.push(song);
     }
     // The clip source may just be down, so a retry gets another go at these.
@@ -362,7 +363,7 @@ export class Room {
 
   private reveal() {
     if (this.phase !== "guessing" || !this.song) return;
-    const owners = ownersOf(this.library(), this.song.key);
+    const owners = ownersOf(this.library, this.song.key);
     for (const o of owners) this.appearances.set(o, (this.appearances.get(o) ?? 0) + 1);
     const past: PastRound = { song: this.song, owners, picks: {}, points: {}, perfectTimes: {} };
     const length = this.settings.clipSeconds * 1000;
@@ -435,7 +436,7 @@ export class Room {
     }
 
     let twins: { pair: string[]; shared: number } | null = null;
-    const library = this.library();
+    const { library } = this;
     for (let i = 0; i < ids.length; i++) {
       const keys = new Set(library.get(ids[i]!)!.map((s) => s.key));
       for (let j = i + 1; j < ids.length; j++) {

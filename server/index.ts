@@ -27,7 +27,8 @@ if (dev) {
   const headers = {
     "Content-Security-Policy": [
       "default-src 'self'",
-      "img-src 'self' data: https://*.scdn.co https://*.spotifycdn.com", // Album covers, and small images that Vite inlines.
+      // Album covers from each music service, and small images that Vite inlines.
+      "img-src 'self' data: https://*.scdn.co https://*.spotifycdn.com https://*.mzstatic.com https://*.ytimg.com https://*.music.126.net https://y.gtimg.cn",
       "media-src 'self' data: https://*.dzcdn.net", // The silent unlock clip and Deezer's previews.
       "font-src 'self' data:", // Vite inlines very small font files.
       "style-src 'self'",

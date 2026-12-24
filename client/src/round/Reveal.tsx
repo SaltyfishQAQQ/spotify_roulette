@@ -2,6 +2,14 @@ import type { PlayerInfo, PlayerView, RoundResult } from "../../../shared/types.
 import { Wheel } from "../Wheel.tsx";
 import { Cover, Icon, list, namesOf, PlayerName, points, useTimeLeft } from "./parts.tsx";
 
+const SERVICES: Record<string, string> = {
+  "music.apple.com": "Apple Music",
+  "music.youtube.com": "YouTube Music",
+  "music.163.com": "NetEase",
+  "y.qq.com": "QQ Music",
+};
+const serviceOf = (url: string) => SERVICES[new URL(url).hostname] ?? "Spotify";
+
 export function ownersLine(owners: string[], players: PlayerInfo[], me: string): string {
   if (players.length > 2 && owners.length === players.length) return "In everyone's playlist";
   const names = namesOf(owners, players, me, "").map((n) => (n ? `${n}'s` : "your"));
@@ -47,7 +55,7 @@ export function Reveal({ view, phaseEndsAt }: { view: PlayerView; phaseEndsAt: n
               <p className="line-clamp-2 leading-snug text-muted wrap-anywhere">{song.artists}</p>
               {song.url && (
                 <a href={song.url} target="_blank" rel="noreferrer" className="inline-block py-1.5 font-semibold underline decoration-muted underline-offset-4">
-                  Open in Spotify
+                  Open in {serviceOf(song.url)}
                 </a>
               )}
             </div>

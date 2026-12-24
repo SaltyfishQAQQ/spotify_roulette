@@ -4,7 +4,8 @@ import { afterEach, mock, test } from "node:test";
 // Set before the app loads its config, so these tests never use the real app's keys.
 process.env.SPOTIFY_CLIENT_ID = "test-id";
 process.env.SPOTIFY_CLIENT_SECRET = "test-secret";
-const { loadPlaylist, parsePlaylistLink, toSong } = await import("../server/spotify.ts");
+const { loadPlaylist, toSong } = await import("../server/spotify.ts");
+const { parsePlaylistLink } = await import("../server/platforms/links.ts");
 
 const ID = "5abcdefghijABCDEFGHIJ9";
 afterEach(() => mock.restoreAll());
@@ -19,7 +20,7 @@ for (const link of [
   `spotify:playlist:${ID}`,
   `Listen to this: https://open.spotify.com/playlist/${ID}?si=abc so good`,
 ]) {
-  test(`accepts ${JSON.stringify(link)}`, () => assert.equal(parsePlaylistLink(link), ID));
+  test(`accepts ${JSON.stringify(link)}`, () => assert.deepEqual(parsePlaylistLink(link), { platform: "spotify", id: ID }));
 }
 
 for (const link of [
@@ -43,6 +44,7 @@ const track = (over = {}) => ({
   type: "track",
   name: "Seven (feat. Latto)",
   artists: [{ name: "Jung Kook" }, { name: "Latto" }],
+  duration_ms: 184000,
   external_ids: { isrc: "X1" },
   album: { images: [{ url: "big", width: 640 }, { url: "small", width: 64 }] },
   ...over,
@@ -50,7 +52,7 @@ const track = (over = {}) => ({
 
 test("toSong keeps what the game shows", () => {
   const { key, ...rest } = toSong({ item: track() })!;
-  assert.deepEqual(rest, { id: "t1", title: "Seven (feat. Latto)", artists: "Jung Kook, Latto", cover: "big", url: "https://open.spotify.com/track/t1", isrc: "X1" });
+  assert.deepEqual(rest, { id: "t1", title: "Seven (feat. Latto)", artists: "Jung Kook, Latto", cover: "big", url: "https://open.spotify.com/track/t1", isrc: "X1", durationMs: 184000 });
   assert.equal(key, toSong({ item: track({ id: "t2", name: "Seven" }) })!.key);
   assert.equal(toSong({ item: track({ album: undefined, external_ids: undefined }) })!.cover, null);
 });
@@ -106,7 +108,7 @@ test("loadPlaylist explains private playlists and survives an expired token", as
 
 test("accepts a playlist link without https://, but not a lookalike host", () => {
   const id = "5abcdefghijABCDEFGHIJ9";
-  assert.equal(parsePlaylistLink(`open.spotify.com/playlist/${id}?si=1`), id);
+  assert.deepEqual(parsePlaylistLink(`open.spotify.com/playlist/${id}?si=1`), { platform: "spotify", id });
   assert.equal(parsePlaylistLink(`evil-open.spotify.com/playlist/${id}`), null);
   assert.equal(parsePlaylistLink(`https://evil.com/open.spotify.com/playlist/${id}`), null);
 });

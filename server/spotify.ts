@@ -1,6 +1,6 @@
 import { spotifyApp } from "./config.ts";
 import { GameError } from "./room.ts";
-import { dedupe, type Song, songKey } from "./songs.ts";
+import { dedupe, isSameSong, type Song, songKey } from "./songs.ts";
 
 const API = "https://api.spotify.com/v1";
 const MAX_SONGS = 500;
@@ -33,11 +33,11 @@ async function requestToken(): Promise<string> {
   return cached.token;
 }
 
-async function get<T>(path: string): Promise<T> {
+async function get<T>(path: string, timeoutMs = 10_000): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(`${API}${path}`, {
       headers: { Authorization: `Bearer ${await appToken()}` },
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (res.ok) return (await res.json()) as T;
     if (res.status === 429) {
@@ -59,21 +59,13 @@ async function get<T>(path: string): Promise<T> {
   }
 }
 
-export function parsePlaylistLink(input: string): string | null {
-  const text = input.trim();
-  const uri = /^spotify:playlist:([A-Za-z0-9]{22})$/.exec(text);
-  if (uri) return uri[1]!;
-  // Phones often share "Listen to this: https://…", so look for the link inside the text.
-  const link = /(?:^|[\s"'(<]|https?:\/\/)open\.spotify\.com\/(?:intl-[a-z-]+\/)?playlist\/([A-Za-z0-9]{22})(?![A-Za-z0-9])/i.exec(text);
-  return link ? link[1]! : null;
-}
-
 interface ApiTrack {
   id: string | null;
   type?: string;
   name: string;
   is_local?: boolean;
   is_playable?: boolean;
+  duration_ms?: number;
   external_ids?: { isrc?: string };
   artists: { name: string }[];
   album?: { images?: { url: string; width: number | null }[] };
@@ -94,6 +86,7 @@ export function toSong(entry: ApiItem | null): Song | null {
     cover: images[0]?.url ?? null,
     url: `https://open.spotify.com/track/${t.id}`,
     isrc: t.external_ids?.isrc ?? null,
+    durationMs: t.duration_ms ?? null,
     key: songKey(t.id, t.name, t.artists[0]?.name ?? ""),
   };
 }
@@ -101,7 +94,7 @@ export function toSong(entry: ApiItem | null): Song | null {
 export async function loadPlaylist(id: string): Promise<{ name: string; songs: Song[] }> {
   const { name } = await get<{ name: string }>(`/playlists/${id}?fields=name`);
   const songs: Song[] = [];
-  const fields = "total,items(is_local,item(id,type,name,is_local,is_playable,external_ids(isrc),artists(name),album(images)))";
+  const fields = "total,items(is_local,item(id,type,name,is_local,is_playable,duration_ms,external_ids(isrc),artists(name),album(images)))";
   for (let offset = 0; offset < MAX_SONGS; offset += PAGE) {
     const q = new URLSearchParams({ limit: String(PAGE), offset: String(offset), fields });
     const page = await get<{ total: number; items: (ApiItem | null)[] }>(`/playlists/${id}/items?${q}`);
@@ -112,4 +105,14 @@ export async function loadPlaylist(id: string): Promise<{ name: string; songs: S
     if (offset + PAGE >= page.total) break;
   }
   return { name, songs: dedupe(songs) };
+}
+
+/**
+ * The same song in Spotify's catalogue, best match first. It knows Chinese artists
+ * under both their names, and gives songs from other services an ISRC.
+ */
+export async function findOnSpotify(song: Song, query: string, timeoutMs: number): Promise<Song[]> {
+  const q = new URLSearchParams({ q: query, type: "track", limit: "5", market: "US" });
+  const { tracks } = await get<{ tracks?: { items?: (ApiTrack | null)[] } }>(`/search?${q}`, timeoutMs);
+  return (tracks?.items ?? []).map((item) => toSong({ item })).filter((s) => s !== null && isSameSong(song, s)) as Song[];
 }

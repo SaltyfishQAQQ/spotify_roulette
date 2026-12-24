@@ -19,6 +19,9 @@ const clientId = clean(process.env.SPOTIFY_CLIENT_ID);
 const clientSecret = clean(process.env.SPOTIFY_CLIENT_SECRET);
 export const spotifyApp = clientId && clientSecret ? { clientId, clientSecret } : null;
 
+/** Optional. Without it, YouTube Music playlists are politely refused. */
+export const youtubeKey = clean(process.env.YOUTUBE_API_KEY);
+
 const clientIpHeader = clean(process.env.CLIENT_IP_HEADER)?.toLowerCase();
 
 /**

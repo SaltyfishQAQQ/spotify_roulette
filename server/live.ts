@@ -5,8 +5,9 @@ import type { ClientEvents, Reply, ServerEvents } from "../shared/types.ts";
 import { findClip } from "./clips.ts";
 import { clientIp } from "./config.ts";
 import { Limiter } from "./limits.ts";
+import { loadPlaylist } from "./platforms/index.ts";
+import { findPlaylist, type PlaylistRef } from "./platforms/links.ts";
 import { GameError, Room } from "./room.ts";
-import { loadPlaylist, parsePlaylistLink } from "./spotify.ts";
 
 const MAX_ROOMS = 100;
 const MINUTE = 60_000;
@@ -63,13 +64,14 @@ export function attachLive(http: HttpServer, clipFinder = findClip, playlistLoad
 
   const loaded = new Map<string, { at: number; list: ReturnType<typeof playlistLoader> }>();
   /** Loads a playlist, or reuses one that was loaded or asked for moments ago. */
-  function load(id: string, ip: string) {
+  function load(ref: PlaylistRef, ip: string) {
+    const id = `${ref.platform}:${ref.country ?? ""}:${ref.id}`;
     const known = loaded.get(id);
     if (known && Date.now() - known.at < PLAYLIST_CACHE_MS) return known.list;
     if (playlists.full(ip) || allPlaylists.full("all")) throw slowDown();
     playlists.take(ip);
     allPlaylists.take("all");
-    const entry = { at: Date.now(), list: playlistLoader(id) };
+    const entry = { at: Date.now(), list: playlistLoader(ref) };
     loaded.delete(id);
     loaded.set(id, entry);
     if (loaded.size > MAX_CACHED_PLAYLISTS) loaded.delete(loaded.keys().next().value!);
@@ -202,12 +204,12 @@ export function attachLive(http: HttpServer, clipFinder = findClip, playlistLoad
       answer(reply, async () => {
         const seat = seated();
         if (!seat) throw new GameError("You're no longer in this room.");
-        const playlistId = parsePlaylistLink(String(link));
-        if (!playlistId) throw new GameError("That isn't a playlist link. In Spotify, open the playlist, tap Share, then Copy link.");
         if (socket.data.loadingPlaylist) throw new GameError("Still loading your last link.");
         socket.data.loadingPlaylist = true;
         try {
-          const { name, songs } = await load(playlistId, ip);
+          const ref = await findPlaylist(String(link).slice(0, 2_000));
+          if (!ref) throw new GameError("That isn't a playlist link. Open the playlist in your music app, tap Share, then copy the link.");
+          const { name, songs } = await load(ref, ip);
           seat.room.setPlaylist(seat.id, name, songs);
         } finally {
           socket.data.loadingPlaylist = false;

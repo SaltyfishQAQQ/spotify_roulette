@@ -17,7 +17,9 @@ const wait = async (ms: number) => {
   mock.timers.tick(ms);
   await settle();
 };
-const ok = async (s: Song): Promise<string | null> => `clip:${s.title}`;
+type Finder = ConstructorParameters<typeof Room>[1];
+const clip = (url: string | null) => (url === null ? null : { url });
+const ok: Finder = async (s) => clip(`clip:${s.title}`);
 
 function setup({ names = ["Ann", "Bo", "Cy"], songs = 30, find = ok, playlists = {} as Record<string, Song[]> } = {}) {
   const room = new Room("BCDF", find, () => {});
@@ -44,7 +46,7 @@ const ownerOf = (room: Room, ids: string[]) => ids.find((id) => room.playerView(
 /** Clip lookups that finish when the test says so. */
 function slowFinder() {
   const waiting: { song: Song; done: (url: string | null) => void }[] = [];
-  return { waiting, find: (s: Song) => new Promise<string | null>((done) => void waiting.push({ song: s, done })) };
+  return { waiting, find: ((s) => new Promise((done) => void waiting.push({ song: s, done: (url) => done(clip(url)) }))) as Finder };
 }
 
 // Lobby
@@ -168,7 +170,7 @@ test("music twins and shared owners", async () => {
 test("nothing gives away the owners, or the hidden title, before the reveal", async () => {
   for (const showSong of [true, false]) {
     // The clip address comes from outside, so it doesn't name the song here.
-    const { room, ids, a } = setup({ find: async () => "https://clips/1" });
+    const { room, ids, a } = setup({ find: async () => clip("https://clips/1") });
     room.updateSettings({ showSong });
     const check = () => {
       for (const id of ids) {
@@ -519,7 +521,7 @@ const flush = async () => {
 };
 
 test("clears the seat of someone who left mid-game once everyone is back in the lobby, but keeps a dropped connection", async () => {
-  const room = new Room("TEST", async () => "https://clip", () => {});
+  const room = new Room("TEST", async () => clip("https://clip"), () => {});
   const [a, b, c] = ["Ana", "Ben", "Cy"].map((n) => room.join(n));
   [a, b, c].forEach((p, i) => room.setPlaylist(p!.id, "p", [plainSong(i), plainSong(i + 10)]));
   room.start();
@@ -536,7 +538,7 @@ test("clears the seat of someone who left mid-game once everyone is back in the 
 
 test("pauses instead of ending when no clip can be found, and can retry the same songs", async () => {
   let up = false;
-  const room = new Room("TEST", async () => (up ? "https://clip" : null), () => {});
+  const room = new Room("TEST", async () => clip(up ? "https://clip" : null), () => {});
   for (const [i, n] of ["Ana", "Ben"].entries()) room.setPlaylist(room.join(n).id, "p", [plainSong(i)]);
   room.start();
   await flush();
@@ -547,4 +549,15 @@ test("pauses instead of ending when no clip can be found, and can retry the same
   assert.equal(room.phase, "loading");
   assert.ok(room.playerView([...room.players.keys()][0]!)!.clip);
   room.dispose();
+});
+
+test("matches songs across services, and keeps the source secret until the reveal", async () => {
+  const make = (id: string, artists: string): Song => ({ id, title: "晴天", artists, cover: `${id}.jpg`, url: `https://${id}`, isrc: null, durationMs: 269_000, key: songKey(id, "晴天", artists) });
+  const info = { title: "晴天", artists: "Jay Chou", cover: "neutral.jpg", url: "https://spotify" };
+  const { room, ids } = setup({ names: ["Ann", "Bo"], playlists: { Ann: [make("qq", "周杰伦")], Bo: [make("sp", "Jay Chou")] }, find: async () => ({ url: "clip", info }) });
+  await toGuessing(room);
+  assert.deepEqual(room.state().song, { ...info, url: null });
+  for (const id of ids) room.answer(id, ids, true);
+  assert.deepEqual(room.state().song, info);
+  assert.deepEqual(room.state().result!.owners, ids);
 });

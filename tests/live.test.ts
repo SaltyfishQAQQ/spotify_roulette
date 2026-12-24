@@ -23,8 +23,8 @@ async function start() {
   http = createServer();
   server = attachLive(
     http,
-    async (s) => `https://clips/${s.id}`,
-    async (id) => {
+    async (s) => ({ url: `https://clips/${s.id}` }),
+    async ({ id }) => {
       const n = loads++;
       if (id.startsWith("0")) throw new GameError("Can't open that.");
       const songs = Array.from({ length: 30 }, (_, i): Song => {

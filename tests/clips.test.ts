@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
-import { findClip } from "../server/clips.ts";
 import { type Song, songKey } from "../server/songs.ts";
 
+// Set before the app loads its config, so these tests never use the real app's keys.
+process.env.SPOTIFY_CLIENT_ID = "test-id";
+process.env.SPOTIFY_CLIENT_SECRET = "test-secret";
+const { findClip: find } = await import("../server/clips.ts");
+
+const findClip = async (s: Song) => (await find(s))?.url ?? null;
 const PREVIEW = "https://cdnt-preview.dzcdn.net/api/1/1/a.mp3?hdnea=exp=1";
 
 const song = (title: string, artists: string, isrc: string | null = "USTEST000001"): Song => ({
@@ -88,4 +93,23 @@ test("errors, limits and odd replies mean no clip, never a crash", async () => {
     mock.method(globalThis, "fetch", reply);
     assert.equal(await findClip(song("Song", "Artist")), null);
   }
+});
+
+test("finds a Chinese song through Spotify, which knows its artist by another name", async () => {
+  const qq: Song = { ...song("晴天", "周杰伦", null), durationMs: 269_000 };
+  const spotify = (title: string, artist: string, isrc: string, duration_ms: number) => ({
+    id: isrc, type: "track", name: title, duration_ms, artists: [{ name: artist }], external_ids: { isrc }, album: { images: [{ url: "https://i.scdn.co/x" }] },
+  });
+  const asked: string[] = [];
+  mock.method(globalThis, "fetch", async (input: string | URL) => {
+    const url = new URL(input);
+    asked.push(url.host + url.pathname);
+    if (url.host === "accounts.spotify.com") return Response.json({ access_token: "t", expires_in: 3600 });
+    if (url.host === "api.spotify.com") return Response.json({ tracks: { items: [spotify("晴天", "Cover Singer", "COVER", 200_000), null, spotify("晴天", "Jay Chou", "TWK970300101", 269_500)] } });
+    return Response.json(url.pathname === "/track/isrc:TWK970300101" ? track("Sunny Day", "Jay Chou") : { data: [] });
+  });
+  const found = await find(qq);
+  assert.equal(found?.url, PREVIEW);
+  assert.deepEqual(found?.info, { title: "晴天", artists: "Jay Chou", cover: "https://i.scdn.co/x", url: "https://open.spotify.com/track/TWK970300101" });
+  assert.ok(!asked.some((a) => a.includes("COVER")));
 });

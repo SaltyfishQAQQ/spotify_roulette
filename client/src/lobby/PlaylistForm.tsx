@@ -59,7 +59,7 @@ export function PlaylistForm({ playlist, alone }: { playlist: PlayerInfo["playli
       {editing ? (
         <form onSubmit={submit} className="mt-3" noValidate>
           <label htmlFor="playlist-link" className="sr-only">
-            Spotify playlist link
+            Playlist link
           </label>
           <input
             ref={field}
@@ -69,7 +69,7 @@ export function PlaylistForm({ playlist, alone }: { playlist: PlayerInfo["playli
             inputMode="url"
             value={link}
             onChange={(e) => setLink(e.target.value)}
-            placeholder="Paste a Spotify playlist link"
+            placeholder="Paste a playlist link"
             autoComplete="off"
             autoCapitalize="none"
             autoCorrect="off"
@@ -84,7 +84,7 @@ export function PlaylistForm({ playlist, alone }: { playlist: PlayerInfo["playli
             </p>
           )}
           <p id="playlist-hint" className="mt-2 leading-snug text-muted">
-            Must be public, and not one made by Spotify.
+            From Spotify, Apple Music, YouTube Music, QQ Music or NetEase. It must be public, and not one made by Spotify.
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             {/* Green only while this is the next step: after inviting someone, before starting. */}

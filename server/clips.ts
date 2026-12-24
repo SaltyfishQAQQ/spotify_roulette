@@ -1,8 +1,15 @@
-import { type Song, songKey } from "./songs.ts";
+import type { SongInfo } from "../shared/types.ts";
+import { isSameSong, type Song } from "./songs.ts";
+import { findOnSpotify } from "./spotify.ts";
 
-// Together these keep the longest possible lookup under six seconds.
 const ISRC_TIMEOUT_MS = 2_500;
 const SEARCH_TIMEOUT_MS = 3_000;
+
+export interface Found {
+  url: string;
+  /** How to show the song, when its own service writes it differently from the others. */
+  info?: SongInfo;
+}
 
 /** Albums whose tracks are often a different recording under the plain title. */
 const OTHER_VERSION = /\b(?:live|karaoke|tribute|instrumentals?|covers?)\b/i;
@@ -13,14 +20,34 @@ interface Track {
   artist?: { name?: unknown };
   album?: { title?: unknown };
   preview?: unknown;
+  duration?: unknown;
 }
 
 /**
  * Finds a 30-second preview of a song that any browser can play, or null.
  * Previews come from Deezer. Don't cache them: its links stop working after 15 minutes.
  */
-export async function findClip(song: Song): Promise<string | null> {
-  return (await byIsrc(song)) ?? (await bySearch(song));
+export async function findClip(song: Song): Promise<Found | null> {
+  if (song.isrc) {
+    const url = (await byIsrc(song)) ?? (await bySearch(song));
+    return url ? { url } : null;
+  }
+  // From another service. Spotify's catalogue gives it an ISRC, and showing its version
+  // of the title keeps 周杰伦 instead of Jay Chou from giving away who uses which service.
+  const matches = await findOnSpotify(song, searchText(song), SEARCH_TIMEOUT_MS).catch(() => []);
+  const info = matches[0] && { title: matches[0].title, artists: matches[0].artists, cover: matches[0].cover, url: matches[0].url };
+  for (const match of matches.slice(0, 2)) {
+    const url = await byIsrc(match);
+    if (url) return { url, info };
+  }
+  const url = await bySearch(song);
+  return url ? { url, info } : null;
+}
+
+/** Search does better without "(feat. …)" and "- Remastered". The results are compared in full. */
+function searchText(song: Song): string {
+  const title = song.title.normalize("NFKC").replace(/\s*[([][^)\]]*[)\]]/g, "").replace(/\s-\s.*$/, "").trim();
+  return `${song.artists.split(", ")[0]} ${title || song.title}`;
 }
 
 /** An ISRC names one exact recording, so there is no title to compare. */
@@ -31,23 +58,22 @@ async function byIsrc(song: Song): Promise<string | null> {
 }
 
 async function bySearch(song: Song): Promise<string | null> {
-  // Search does better without "(feat. …)" and "- Remastered". The results are compared in full.
-  const plain = song.title.replace(/\s*[([][^)\]]*[)\]]/g, "").replace(/\s-\s.*$/, "").trim();
   // Deezer's artist:"…" track:"…" form misses songs that this plain form finds.
-  const q = `${song.artists.split(", ")[0]} ${plain || song.title}`;
+  const q = searchText(song);
   const found = await deezer<{ data?: unknown }>(`/search?${new URLSearchParams({ q, limit: "25" })}`, SEARCH_TIMEOUT_MS);
   if (!Array.isArray(found?.data)) return null;
   for (const track of found.data as (Track | null)[]) {
     const url = previewUrl(track?.preview);
-    if (track && url && isSameSong(song, track)) return url;
+    if (track && url && matches(song, track)) return url;
   }
   return null;
 }
 
-function isSameSong(song: Song, { title, artist, album }: Track): boolean {
+function matches(song: Song, { title, artist, album, duration }: Track): boolean {
   if (typeof title !== "string" || typeof artist?.name !== "string") return false;
   if (OTHER_VERSION.test(String(album?.title ?? "")) && !OTHER_VERSION.test(song.title)) return false;
-  return songKey("", title, artist.name) === song.key;
+  const durationMs = typeof duration === "number" ? duration * 1000 : null;
+  return isSameSong(song, { title, artists: artist.name, isrc: null, durationMs });
 }
 
 /** Only links to Deezer's own file servers are passed on to players. */
